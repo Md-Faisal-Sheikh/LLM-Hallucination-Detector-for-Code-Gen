@@ -11,39 +11,6 @@ snippet against sources of truth (PyPI + the public API surface of the real
 installed libraries) and only flags a name when it has positive evidence the
 name does not exist.
 
-## Where this sits in the literature (and the wedge)
-
-Code-generation hallucination is a **crowded, fast-moving area** — this project
-does not try to found it. It targets a specific gap.
-
-- **Taxonomy / survey.** Lee et al., *Hallucination by Code Generation LLMs:
-  Taxonomy, Benchmarks, Mitigation, and Challenges* (arXiv:2504.20799),
-  catalogs the buckets. HalluDetect's three categories map directly onto its
-  *Knowledge/Semantic* sub-classes — dependency/package fabrication, invalid
-  reference (undefined program element), and API knowledge conflict (signature
-  misuse) — plus the *Syntactic* bucket for unparseable code. Every finding is
-  tagged with its taxonomy bucket so results line up with the survey.
-- **Package hallucination, measured.** Spracklen et al., *We Have a Package for
-  You!* (USENIX Security 2025; arXiv:2406.10279) quantifies package
-  hallucination (≈5–22% of generated installs) and introduces *slopsquatting*
-  as the supply-chain threat. Follow-up work (arXiv:2605.17062) shows frontier
-  models still fabricate at 4–6%. This line of work is largely **measurement and
-  registry-side**.
-- **Mitigation.** De-Hallucinator (Eghbali & Pradel, 2024) reduces hallucination
-  via **retrieval augmentation at generation time**.
-
-**The gap HalluDetect fills.** Existing reference/API detectors typically
-**execute** the code (import it in a sandbox, run a test) to discover what
-breaks — costly, unsafe on untrusted LLM output, and impossible when the
-dependencies aren't installed. Decoding-time monitors need **logit/decoding
-access** to the generating model. And the three buckets above are usually
-handled by **separate** tools. HalluDetect is a single **execution-free,
-model-agnostic** static verifier that grounds **package + symbol + signature**
-hallucinations at **per-symbol granularity**, on *any* Python regardless of how
-it was produced, **precision-first**.
-
-That is a narrow, defensible wedge — not a claim to own the field.
-
 ### The one honest nuance: "execution-free"
 
 HalluDetect **never imports or runs the snippet under analysis.** It *does*
