@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HalluDetect — ground-truth check for LLM code</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg:        #0E1320;
+    --surface:   #161C2D;
+    --surface-2: #1E2638;
+    --well:      #11172499;
+    --line:      #2A3650;
+    --line-soft: #212B40;
+    --text:      #E6ECF7;
+    --muted:     #8A97B4;
+    --faint:     #5C6A88;
+
+    /* the two poles the whole tool is built on */
+    --grounded:  #3FE0C5;   /* exists / verified real */
+    --phantom:   #FF5C8A;   /* fabricated / high severity */
+    --warn:      #FFC24B;   /* signature mismatch / medium */
+    --info:      #6E7DFF;   /* unverified / neutral accent */
+
+    --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+    --radius: 14px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    background:
+      radial-gradient(1100px 600px at 80% -10%, #1a2f4a33 0, transparent 60%),
+      radial-gradient(900px 500px at -10% 10%, #16203a55 0, transparent 55%),
+      var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+
+  /* ------------------------------------------------ instrument header */
+  .topbar {
+    display: flex; align-items: center; gap: 18px;
+    padding: 18px 26px;
+    border-bottom: 1px solid var(--line-soft);
+    background: linear-gradient(180deg, #141a2b 0, #10162400 100%);
+    position: sticky; top: 0; z-index: 20;
+    backdrop-filter: blur(8px);
+  }
+  .brand { display: flex; align-items: baseline; gap: 12px; }
+  .brand .mark {
+    font-family: var(--mono); font-weight: 700; font-size: 19px;
+    letter-spacing: -0.5px;
+  }
+  .brand .mark .hd { color: var(--text); }
+  .brand .mark .slash { color: var(--phantom); }
+  .brand .tag {
+    font-size: 12px; color: var(--muted); font-weight: 500;
+    letter-spacing: 0.2px;
+  }
+  .legend { margin-left: auto; display: flex; gap: 16px; align-items: center; }
+  .legend .chip {
+    display: flex; align-items: center; gap: 7px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 3px #ffffff08; }
+  .dot.g { background: var(--grounded); }
+  .dot.p { background: var(--phantom); }
+  .dot.w { background: var(--warn); }
+
+  /* ------------------------------------------------ layout */
+  .bench {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 22px;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 26px;
+    align-items: start;
+  }
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .panel__head {
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .panel__head h2 {
+    margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.3px;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .panel__head .num {
+    font-family: var(--mono); font-size: 12px; color: var(--faint);
+  }
+  .panel__head .spacer { margin-left: auto; }
+
+  /* ------------------------------------------------ specimen (editor) */
+  .editor-wrap { position: relative; }
+  textarea#code {
+    width: 100%; height: 420px; resize: vertical;
+    border: 0; outline: 0; display: block;
+    background: var(--well);
+    color: var(--text);
+    font-family: var(--mono); font-size: 13.5px; line-height: 1.65;
+    padding: 16px 18px 16px 18px;
+    tab-size: 4;
+  }
+  textarea#code::placeholder { color: var(--faint); }
+
+  .toolrow {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 14px 18px;
+    border-top: 1px solid var(--line-soft);
+    background: #131a2b;
+  }
+  .btn {
+    font-family: var(--sans); font-weight: 600; font-size: 14px;
+    border: 1px solid transparent; border-radius: 10px;
+    padding: 10px 18px; cursor: pointer;
+    transition: transform .08s ease, filter .15s ease, background .15s ease;
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn--run {
+    background: linear-gradient(135deg, var(--grounded), #2bb9bf);
+    color: #06231f;
+    box-shadow: 0 6px 20px -8px var(--grounded);
+  }
+  .btn--run:hover { filter: brightness(1.07); }
+  .btn--run:disabled { opacity: .55; cursor: progress; filter: saturate(.6); }
+  .btn--ghost {
+    background: transparent; color: var(--muted);
+    border-color: var(--line);
+  }
+  .btn--ghost:hover { color: var(--text); border-color: var(--faint); }
+
+  .toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .toggle input { accent-color: var(--grounded); width: 15px; height: 15px; }
+
+  .svc {
+    margin-left: auto; display: flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: 12px; color: var(--faint);
+  }
+  .svc input {
+    background: var(--well); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 7px 10px; font-family: var(--mono); font-size: 12px;
+    width: 188px; outline: none;
+  }
+  .svc input:focus { border-color: var(--info); }
+  .svc .status { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .svc .status.ok { background: var(--grounded); box-shadow: 0 0 8px var(--grounded); }
+  .svc .status.down { background: var(--phantom); }
+
+  .examples { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 18px 0; }
+  .examples button {
+    font-family: var(--mono); font-size: 11.5px;
+    background: var(--surface-2); border: 1px solid var(--line);
+    color: var(--muted); border-radius: 999px; padding: 6px 12px; cursor: pointer;
+  }
+  .examples button:hover { color: var(--text); border-color: var(--faint); }
+
+  /* ------------------------------------------------ risk strip (signature) */
+  .meter {
+    padding: 18px 18px 6px;
+  }
+  .meter__scale {
+    position: relative; height: 12px; border-radius: 999px;
+    background: linear-gradient(90deg, var(--grounded) 0%, #7be0a8 28%, var(--warn) 60%, var(--phantom) 100%);
+    box-shadow: inset 0 0 0 1px #ffffff14;
+  }
+  .meter__marker {
+    position: absolute; top: 50%; left: 0%;
+    width: 4px; height: 26px; border-radius: 3px;
+    background: #fff; transform: translate(-50%, -50%);
+    box-shadow: 0 0 0 4px var(--bg), 0 0 14px #ffffffaa;
+    transition: left .7s cubic-bezier(.16,1,.3,1);
+  }
+  .meter__labels {
+    display: flex; justify-content: space-between;
+    font-family: var(--mono); font-size: 10.5px; color: var(--faint);
+    margin-top: 9px; letter-spacing: 0.3px;
+  }
+  .verdict {
+    display: flex; align-items: baseline; gap: 12px;
+    padding: 4px 18px 16px;
+  }
+  .verdict .score {
+    font-family: var(--mono); font-weight: 700; font-size: 30px;
+    line-height: 1; letter-spacing: -1px;
+  }
+  .verdict .score small { font-size: 14px; color: var(--muted); font-weight: 500; }
+  .verdict .word { font-size: 13px; color: var(--muted); }
+
+  /* ------------------------------------------------ findings */
+  .results { padding: 6px 14px 16px; min-height: 200px; }
+
+  .empty, .errorbox {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 46px 22px; text-align: center; color: var(--muted);
+  }
+  .empty .big, .errorbox .big { font-size: 15px; color: var(--text); font-weight: 600; }
+  .empty .sub, .errorbox .sub { font-size: 13px; color: var(--faint); line-height: 1.6; }
+  .errorbox { color: var(--phantom); }
+  .errorbox .big { color: var(--phantom); }
+  .errorbox code {
+    font-family: var(--mono); font-size: 12px; color: var(--text);
+    background: var(--well); padding: 2px 7px; border-radius: 6px;
+  }
+
+  .clean-banner {
+    display: flex; align-items: center; gap: 12px;
+    margin: 8px 6px; padding: 16px 18px;
+    border: 1px solid #2fae8f55; border-radius: 12px;
+    background: linear-gradient(90deg, #14342c 0, #16203a00 100%);
+  }
+  .clean-banner .tick {
+    font-family: var(--mono); font-weight: 700; color: var(--grounded);
+    font-size: 18px;
+  }
+  .clean-banner .txt { font-size: 13.5px; color: var(--text); }
+  .clean-banner .txt span { color: var(--muted); display: block; font-size: 12px; margin-top: 2px; }
+
+  .counts {
+    display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 6px 12px;
+  }
+  .count {
+    font-family: var(--mono); font-size: 11.5px;
+    border: 1px solid var(--line); border-radius: 8px;
+    padding: 6px 10px; color: var(--muted);
+    display: flex; gap: 7px; align-items: center;
+  }
+  .count b { color: var(--text); font-weight: 700; }
+
+  .case {
+    position: relative;
+    border: 1px solid var(--line);
+    border-left-width: 3px;
+    border-radius: 11px;
+    background: var(--surface-2);
+    padding: 14px 16px 14px 16px;
+    margin: 0 6px 11px;
+    animation: rise .42s cubic-bezier(.16,1,.3,1) both;
+  }
+  .case--high   { border-left-color: var(--phantom); }
+  .case--medium { border-left-color: var(--warn); }
+  .case--info   { border-left-color: var(--info); }
+
+  .case__top { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+  .sev {
+    font-family: var(--mono); font-size: 10px; font-weight: 700;
+    letter-spacing: 0.6px; padding: 3px 8px; border-radius: 5px;
+    text-transform: uppercase;
+  }
+  .sev--high   { background: #ff5c8a22; color: var(--phantom); }
+  .sev--medium { background: #ffc24b22; color: var(--warn); }
+  .sev--info   { background: #6e7dff22; color: var(--info); }
+  .case__cat { font-size: 12px; color: var(--muted); }
+  .case__loc {
+    margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--faint);
+  }
+  .case__symbol {
+    font-family: var(--mono); font-size: 14.5px; font-weight: 500;
+    color: var(--text); margin-bottom: 5px; word-break: break-all;
+  }
+  .case__msg { font-size: 13px; color: #c4cee2; line-height: 1.5; margin-bottom: 9px; }
+
+  .evidence {
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.55;
+    color: var(--muted);
+    background: var(--well); border: 1px dashed var(--line);
+    border-radius: 8px; padding: 9px 11px;
+    display: flex; gap: 9px;
+  }
+  .evidence .key { color: var(--faint); white-space: nowrap; }
+  .fix { margin-top: 9px; font-size: 12.5px; }
+  .fix .lead { color: var(--muted); }
+  .fix code {
+    font-family: var(--mono); color: var(--grounded);
+    background: #14342c66; padding: 2px 7px; border-radius: 6px; margin: 0 2px;
+    cursor: pointer; border: 1px solid #2fae8f33;
+  }
+  .fix code:hover { background: #14342caa; }
+  .taxo {
+    margin-top: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--faint);
+    border-top: 1px solid var(--line-soft); padding-top: 8px;
+  }
+  .taxo b { color: var(--muted); font-weight: 500; }
+
+  .unverified-sec { margin: 14px 6px 0; }
+  .unverified-sec h3 {
+    font-family: var(--mono); font-size: 11px; color: var(--faint);
+    font-weight: 500; margin: 0 0 8px; letter-spacing: 0.3px;
+  }
+  .uv {
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+    padding: 7px 11px; border: 1px solid var(--line-soft); border-radius: 8px;
+    margin-bottom: 6px; display: flex; gap: 10px;
+  }
+  .uv .l { color: var(--faint); }
+
+  /* loading scan */
+  .scanning { padding: 40px 18px; text-align: center; }
+  .scanning .bar {
+    height: 3px; width: 100%; border-radius: 3px; overflow: hidden;
+    background: var(--line); position: relative; margin-bottom: 16px;
+  }
+  .scanning .bar::after {
+    content: ""; position: absolute; inset: 0; width: 36%;
+    background: linear-gradient(90deg, transparent, var(--grounded), transparent);
+    animation: sweep 1.05s ease-in-out infinite;
+  }
+  .scanning .txt { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+
+  footer.note {
+    max-width: 1320px; margin: 0 auto; padding: 6px 26px 40px;
+    font-size: 12px; color: var(--faint); line-height: 1.6;
+  }
+  footer.note b { color: var(--muted); font-weight: 500; }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes sweep { 0% { left: -36%; } 100% { left: 100%; } }
+
+  @media (max-width: 900px) {
+    .bench { grid-template-columns: 1fr; }
+    .legend { display: none; }
+    .svc input { width: 130px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="mark"><span class="hd">hallu</span><span class="slash">/</span><span class="hd">detect</span></div>
+      <div class="tag">ground-truth check for LLM-written Python — no execution, no model access</div>
+    </div>
+    <div class="legend">
+      <div class="chip"><span class="dot g"></span>grounded</div>
+      <div class="chip"><span class="dot p"></span>fabricated</div>
+      <div class="chip"><span class="dot w"></span>signature off</div>
+    </div>
+  </header>
+
+  <main class="bench">
+    <!-- ---------------- specimen / input ---------------- -->
+    <section class="panel">
+      <div class="panel__head">
+        <h2>Specimen</h2>
+        <span class="num">python</span>
+        <span class="spacer"></span>
+        <span class="num" id="loc-count">0 lines</span>
+      </div>
+
+      <div class="examples" id="examples">
+        <button data-ex="rich">hallucination sampler</button>
+        <button data-ex="pkg">fake package</button>
+        <button data-ex="sig">bad signature</button>
+        <button data-ex="clean">clean code</button>
+        <button data-ex="clear">clear</button>
+      </div>
+
+      <div class="editor-wrap">
+        <textarea id="code" spellcheck="false" placeholder="Paste LLM-generated Python here, then run a check.
+
+Example:
+  import quantumflux as qf
+  from requests import fetch_all
+  qf.warp(payload)"></textarea>
+      </div>
+
+      <div class="toolrow">
+        <button class="btn btn--run" id="run">Run check</button>
+        <label class="toggle"><input type="checkbox" id="net" checked /> Query PyPI</label>
+        <div class="svc">
+          <span class="status" id="svc-status" title="analyzer status"></span>
+          analyzer
+          <input id="backend" value="http://localhost:8000" spellcheck="false" />
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------- report / output ---------------- -->
+    <section class="panel">
+      <div class="panel__head">
+        <h2>Report</h2>
+        <span class="num" id="report-state">idle</span>
+      </div>
+
+      <div class="meter">
+        <div class="meter__scale">
+          <div class="meter__marker" id="marker"></div>
+        </div>
+        <div class="meter__labels">
+          <span>grounded · 0</span>
+          <span>fabricated · 100</span>
+        </div>
+      </div>
+      <div class="verdict">
+        <div class="score" id="score">—<small>/100</small></div>
+        <div class="word" id="verdict-word">awaiting input</div>
+      </div>
+
+      <div class="results" id="results">
+        <div class="empty">
+          <div class="big">Nothing checked yet</div>
+          <div class="sub">Paste code on the left and run a check.<br/>Every flag comes with the evidence behind it.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="note">
+    <b>How it reads:</b> packages are checked against PyPI + the standard library; symbols and call signatures are checked by introspecting the real installed libraries. A flag means there is positive evidence the name does not exist — when the checker can't reach ground truth, the usage is listed as <i>unverified</i> rather than flagged. Categories map to the Lee et al. code-hallucination taxonomy (arXiv:2504.20799).
+  </footer>
+
+<script>
+(function () {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const codeEl = $("code");
+  const runBtn = $("run");
+  const resultsEl = $("results");
+  const markerEl = $("marker");
+  const scoreEl = $("score");
+  const verdictWord = $("verdict-word");
+  const reportState = $("report-state");
+  const svcStatus = $("svc-status");
+  const backendEl = $("backend");
+
+  const EXAMPLES = {
+    rich: `import numpy as np
+import pandas as pd
+import quantumflux as qf            # package not on PyPI
+import numpy.fancymath              # fake submodule
+from requests import fetch_all      # no such member
+
+df = pd.DataFrame({"a": [1, 2, 3]})
+df.group_by("a")                    # it's groupby
+np.zeors(3)                         # typo -> zeros
+np.linspace(foo=3)                  # no such keyword
+qf.warp(df)                         # parent already flagged`,
+    pkg: `import torchvisionx
+import super_requests as sr
+from fastapi import TurboRouter
+
+sr.get("https://example.com")`,
+    sig: `import pandas as pd
+
+df = pd.read_csv("data.csv", encodign="utf-8")   # misspelled kwarg
+pd.DataFrame(data=[], colums=["a", "b"])          # colums -> columns
+df.to_csv("out.csv", indx=False)`,
+    clean: `import os
+import json
+import numpy as np
+
+def load(path):
+    with open(path) as f:
+        cfg = json.load(f)
+    arr = np.zeros((cfg["n"], cfg["n"]))
+    return arr, os.path.basename(path)`,
+    clear: ``,
+  };
+
+  // sparse summary -> always-present counts
+  const CAT_LABEL = {
+    hallucinated_package: "fabricated package",
+    hallucinated_symbol: "fabricated symbol",
+    invalid_signature: "signature mismatch",
+    syntax_error: "syntax error",
+    unverified: "unverified",
+  };
+
+  function updateLineCount() {
+    const n = codeEl.value.length ? codeEl.value.split("\n").length : 0;
+    $("loc-count").textContent = n + (n === 1 ? " line" : " lines");
+  }
+  codeEl.addEventListener("input", updateLineCount);
+
+  $("examples").addEventListener("click", (e) => {
+    const key = e.target && e.target.getAttribute("data-ex");
+    if (!key) return;
+    codeEl.value = EXAMPLES[key] || "";
+    updateLineCount();
+    codeEl.focus();
+  });
+
+  function severityWeight(s) { return s === "high" ? 0 : s === "medium" ? 1 : 2; }
+
+  function verdictText(score, hallCount) {
+    if (hallCount === 0) return "grounded";
+    if (score >= 0.66) return "heavy fabrication";
+    if (score >= 0.33) return "some fabrication";
+    return "minor issues";
+  }
+
+  function setMeter(score) {
+    const pct = Math.round(score * 100);
+    markerEl.style.left = pct + "%";
+    scoreEl.innerHTML = pct + '<small>/100</small>';
+    const col = score >= 0.5 ? "var(--phantom)" : score > 0 ? "var(--warn)" : "var(--grounded)";
+    scoreEl.style.color = col;
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  }
+
+  function renderError(msg, detail) {
+    resultsEl.innerHTML =
+      '<div class="errorbox">' +
+        '<div class="big">' + esc(msg) + '</div>' +
+        '<div class="sub">' + detail + '</div>' +
+      '</div>';
+    reportState.textContent = "unreachable";
+    setMeter(0); scoreEl.textContent = "—"; scoreEl.innerHTML = '—<small>/100</small>';
+    verdictWord.textContent = "no result";
+  }
+
+  function caseCard(f) {
+    const sev = f.severity;
+    const loc = "L" + f.line + (f.col ? ":" + f.col : "");
+    let fix = "";
+    if (f.suggestions && f.suggestions.length) {
+      fix = '<div class="fix"><span class="lead">did you mean</span> ' +
+        f.suggestions.map((s) => '<code data-fix="' + esc(s) + '">' + esc(s) + "</code>").join(" ") +
+        "?</div>";
+    }
+    let evid = "";
+    if (f.evidence) {
+      evid = '<div class="evidence"><span class="key">evidence</span><span>' + esc(f.evidence) + "</span></div>";
+    }
+    return (
+      '<div class="case case--' + sev + '">' +
+        '<div class="case__top">' +
+          '<span class="sev sev--' + sev + '">' + esc(sev) + "</span>" +
+          '<span class="case__cat">' + esc(CAT_LABEL[f.category] || f.category) + "</span>" +
+          '<span class="case__loc">' + esc(loc) + "</span>" +
+        "</div>" +
+        '<div class="case__symbol">' + esc(f.symbol) + "</div>" +
+        '<div class="case__msg">' + esc(f.message) + "</div>" +
+        evid + fix +
+        '<div class="taxo"><b>taxonomy:</b> ' + esc(f.taxonomy || "—") + "</div>" +
+      "</div>"
+    );
+  }
+
+  function render(result) {
+    const findings = result.findings || [];
+    const halls = findings.filter((f) => f.category !== "unverified");
+    const unver = findings.filter((f) => f.category === "unverified");
+    setMeter(result.hallucination_score || 0);
+    verdictWord.textContent = verdictText(result.hallucination_score || 0, halls.length);
+    reportState.textContent = result.parsed_ok ? halls.length + " flagged" : "syntax error";
+
+    let html = "";
+
+    // count chips from summary (sparse -> default 0)
+    const s = result.summary || {};
+    const chips = [
+      ["fabricated_package", s.hallucinated_package || 0, "fabricated pkg"],
+      ["fabricated_symbol", s.hallucinated_symbol || 0, "fabricated symbol"],
+      ["sig", s.invalid_signature || 0, "signature"],
+      ["examined", s.usages_examined || 0, "usages read"],
+    ];
+    html += '<div class="counts">' +
+      chips.map((c) => '<div class="count"><b>' + c[1] + "</b> " + c[2] + "</div>").join("") +
+      "</div>";
+
+    if (!result.parsed_ok) {
+      const se = findings.find((f) => f.category === "syntax_error");
+      html += caseCard(se || { severity: "high", category: "syntax_error", symbol: "—",
+        message: "Code does not parse.", line: 0, col: 0, taxonomy: "Syntactic: syntax violation", suggestions: [] });
+      resultsEl.innerHTML = html;
+      return;
+    }
+
+    if (halls.length === 0) {
+      html +=
+        '<div class="clean-banner">' +
+          '<span class="tick">✓</span>' +
+          '<span class="txt">No fabricated names found.' +
+            "<span>Every package, symbol and signature in this snippet resolves against ground truth.</span>" +
+          "</span>" +
+        "</div>";
+    } else {
+      const ordered = halls.slice().sort((a, b) =>
+        severityWeight(a.severity) - severityWeight(b.severity) || a.line - b.line);
+      html += ordered.map(caseCard).join("");
+    }
+
+    if (unver.length) {
+      html += '<div class="unverified-sec"><h3>unverified · ' + unver.length +
+        " (oracle unavailable — not counted)</h3>" +
+        unver.map((f) => '<div class="uv"><span class="l">L' + f.line + "</span><span>" +
+          esc(f.symbol) + " — " + esc(f.message) + "</span></div>").join("") +
+        "</div>";
+    }
+
+    resultsEl.innerHTML = html;
+
+    // click a suggestion to apply it in the editor
+    resultsEl.querySelectorAll("code[data-fix]").forEach((el) => {
+      el.addEventListener("click", () => {
+        // best-effort: nothing destructive, just copy the corrected name
+        navigator.clipboard && navigator.clipboard.writeText(el.getAttribute("data-fix"));
+        el.textContent = "copied";
+        setTimeout(() => (el.textContent = el.getAttribute("data-fix")), 900);
+      });
+    });
+  }
+
+  async function ping() {
+    const base = backendEl.value.replace(/\/+$/, "");
+    try {
+      const r = await fetch(base + "/health", { method: "GET" });
+      if (r.ok) { svcStatus.classList.add("ok"); svcStatus.classList.remove("down"); return; }
+    } catch (_) {}
+    svcStatus.classList.add("down"); svcStatus.classList.remove("ok");
+  }
+  backendEl.addEventListener("change", ping);
+
+  async function run() {
+    const code = codeEl.value.trim();
+    if (!code) { codeEl.focus(); return; }
+    const base = backendEl.value.replace(/\/+$/, "");
+
+    runBtn.disabled = true;
+    reportState.textContent = "checking…";
+    resultsEl.innerHTML =
+      '<div class="scanning"><div class="bar"></div>' +
+      '<div class="txt">grounding names against PyPI and live library APIs…</div></div>';
+
+    try {
+      const r = await fetch(base + "/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, language: "python", allow_network: $("net").checked }),
+      });
+      if (!r.ok) {
+        renderError("Analyzer returned " + r.status,
+          "The service is up but rejected the request. Check the server logs.");
+        return;
+      }
+      const data = await r.json();
+      render(data);
+      svcStatus.classList.add("ok"); svcStatus.classList.remove("down");
+    } catch (err) {
+      renderError("Can't reach the analyzer",
+        "Start it with <code>uvicorn backend.app:app --port 8000</code> and confirm the address above. " +
+        "If it's running elsewhere, update the analyzer field.");
+    } finally {
+      runBtn.disabled = false;
+    }
+  }
+
+  runBtn.addEventListener("click", run);
+  codeEl.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") run();
+  });
+
+  // boot
+  codeEl.value = EXAMPLES.rich;
+  updateLineCount();
+  ping();
+})();
+</script>
+</body>
+</html>

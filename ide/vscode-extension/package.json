@@ -1,0 +1,47 @@
+{
+  "name": "halludetect",
+  "displayName": "HalluDetect",
+  "description": "Flags hallucinated packages, symbols and call signatures in LLM-written Python — inline, as you type.",
+  "version": "0.1.0",
+  "publisher": "halludetect",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Linters", "Programming Languages"],
+  "activationEvents": ["onLanguage:python"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "halludetect.analyzeNow",
+        "title": "HalluDetect: Check current file"
+      }
+    ],
+    "configuration": {
+      "title": "HalluDetect",
+      "properties": {
+        "halludetect.backendUrl": {
+          "type": "string",
+          "default": "http://localhost:8000",
+          "description": "Address of the HalluDetect analyzer service."
+        },
+        "halludetect.queryPyPI": {
+          "type": "boolean",
+          "default": true,
+          "description": "Allow the analyzer to check package names against PyPI. When off, unknown packages are left unverified instead of flagged."
+        },
+        "halludetect.runOn": {
+          "type": "string",
+          "enum": ["save", "type", "manual"],
+          "default": "save",
+          "description": "When to check: on save, while typing (debounced), or only when you run the command."
+        },
+        "halludetect.debounceMs": {
+          "type": "number",
+          "default": 700,
+          "description": "Idle delay before checking while typing."
+        }
+      }
+    }
+  },
+  "scripts": {},
+  "devDependencies": {}
+}
