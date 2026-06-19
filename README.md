@@ -11,22 +11,6 @@ snippet against sources of truth (PyPI + the public API surface of the real
 installed libraries) and only flags a name when it has positive evidence the
 name does not exist.
 
-```
-L3:0  HIGH    [hallucinated package]  quantumflux
-        No distribution named 'quantumflux' exists on PyPI (slopsquatting risk).
-        evidence: PyPI returned 404 for candidate(s): quantumflux
-
-L4:0  HIGH    [hallucinated symbol]   requests.fetch_all
-        Cannot import 'fetch_all' from 'requests' (no such member).
-        evidence: introspection of requests has no attribute 'fetch_all'
-
-L7:0  HIGH    [hallucinated symbol]   DataFrame.group_by
-        'group_by' is not a member of DataFrame (inferred type of 'df').
-        evidence: did you mean: groupby?
-```
-
----
-
 ## Where this sits in the literature (and the wedge)
 
 Code-generation hallucination is a **crowded, fast-moving area** — this project
